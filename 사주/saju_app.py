@@ -4,7 +4,7 @@ import pandas as pd
 import calendar as _cal_mod
 from datetime import datetime, timedelta, timezone
 _KST = timezone(timedelta(hours=9))
-APP_VERSION = "v2026.11.30.01"
+APP_VERSION = "v2026.11.30.02"
 import sys, os, json
 from korean_lunar_calendar import KoreanLunarCalendar
 import firebase_admin
@@ -4116,7 +4116,7 @@ def _render_gunghap_sides(r):
 
     def _items(lst):
         if not lst:
-            return '<div style="font-size:0.78rem;color:#8b77b8;">상대에게서 특별히 받는 기운이 없어요.</div>'
+            return '<div style="font-size:0.78rem;color:#8b77b8;">상대에게서 특별히 받는 영향이 없어요.</div>'
         out = []
         for t in lst:
             m = _re2.match(r'\[(.+?) ([+-]\d+)\] (.*)', t)
@@ -4132,22 +4132,23 @@ def _render_gunghap_sides(r):
         return (f'<div style="background:#fff;border:1px solid #e3dcf5;border-radius:12px;padding:12px 14px;">'
                 f'<div style="font-size:0.8rem;color:#8b77b8;font-weight:700;">{_html.escape(who)}님 입장</div>'
                 f'<div style="font-size:1.6rem;font-weight:800;color:{col};margin:2px 0 6px;">{sc}점</div>'
-                f'<div style="font-size:0.74rem;color:#8b77b8;margin-bottom:2px;">{_html.escape(other)}님에게서 받는 것</div>'
+                f'<div style="font-size:0.74rem;color:#8b77b8;margin-bottom:2px;">{_html.escape(other)}님에게서 받는 영향</div>'
                 f'{_items(lst)}</div>')
 
     diff = sd['a'] - sd['b']
     if abs(diff) >= 6:
         more, less = (na, nb) if diff > 0 else (nb, na)
-        note = (f'{more}님 쪽이 이 관계에서 더 많이 받는 구조예요. {more}님에게 {less}님은 필요한 기운을 가진 상대이고, '
-                f'{less}님에게는 그만큼은 아니에요.')
+        note = (f'{more}님에게 더 잘 맞는 관계예요. {more}님은 {less}님에게서 필요한 기운을 더 많이 얻고, '
+                f'{less}님은 얻는 게 적거나 부담이 더 큰 쪽이에요.')
     else:
-        note = '서로 주고받는 기운이 비슷한 관계예요.'
+        note = '서로 주고받는 영향이 비슷한 관계예요.'
     st.markdown(
         '<div style="font-size:0.85rem;font-weight:700;color:#4c1d95;margin:14px 0 6px;">입장별 점수</div>'
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;">'
         + _card(na, nb, sd['a'], sd['recv_a']) + _card(nb, na, sd['b'], sd['recv_b']) + '</div>'
         f'<div style="font-size:0.8rem;color:#6b5b95;margin:8px 0 4px;">{_html.escape(note)} '
-        '위 점수(관계 점수)는 두 사람 사이의 합·충 등을 본 것이라 누가 물어도 같고, 입장별 점수는 각자가 상대에게서 받는 것을 더 반영한 점수예요.</div>',
+        '위 점수(관계 점수)는 두 사람 사이의 합·충 등을 본 것이라 누가 물어도 같고, 입장별 점수는 각자가 상대에게서 받는 좋은 영향(용신·귀인 등)과 '
+        '부담(기신·일간 누름)을 더 반영한 점수예요.</div>',
         unsafe_allow_html=True)
 
 

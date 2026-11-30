@@ -1,4 +1,6 @@
 # ── 사주 엔진 변경 이력 ────────────────────────────────
+# v2026.11.30.02 (2026-11-30)
+#   · 궁합 입장별 점수에 나쁜 쪽도 반영: 상대 사주의 내 기신(부담), 일간 생극 방향(생 +3 / 극 −4, 일간합이면 −2), 천을귀인(+3).
 # v2026.11.30.01 (2026-11-30)
 #   · 궁합 입장별 점수: 관계 점수(누가 물어도 같음)와 별도로, 각자가 상대에게서 받는 것(용신·배우자성·오행 보완 등)에 따라
 #     입장 점수를 따로 계산. 오행 보완을 양방향으로 세서 묻는 사람에 따라 관계 점수가 달라지던 것도 수정.
@@ -54,7 +56,7 @@
 #     (실제 KASI 절기와 초 단위 일치, 절기 경계 출생자 정확도 개선)
 #   · 해설 다듬기: 신살/표현 중복 제거, 문장 접합 버그·오타 수정,
 #     날것 한자(格局) 한글화, 성격 결핍 나열에 긍정 마무리 추가
-ENGINE_VERSION = '2026.11.30.01'
+ENGINE_VERSION = '2026.11.30.02'
 
 import sys, math
 from datetime import datetime, timedelta, timezone
@@ -11818,9 +11820,15 @@ _JW_BASE = lambda rt: rt if rt in _GH_WEIGHTS else '직장_동료'
 
 # 유형별 시작 점수 — 무작위 남녀 1,200쌍의 중앙값이 60점 안팎(전연인은 55점)이 되도록 맞춘 값
 _GH_BASE = {
-    '인연': 50, '썸': 35, '직장_상사': 73, '직장_부하': 63, '직장_동료': 49, '직장_동업': 72,
-    '친구': 57, '형제자매': 62, '부모': 61, '자식': 59, '전연인': 71,
+    '인연': 57, '썸': 41, '직장_상사': 73, '직장_부하': 63, '직장_동료': 56, '직장_동업': 80,
+    '친구': 64, '형제자매': 69, '부모': 61, '자식': 59, '전연인': 71,
 }
+
+
+# 입장별 점수를 내는 궁합 유형 (상사·부하·부모·자식은 역할이 정해져 있어 점수 자체가 한쪽 입장)
+_GH_SIDE_TYPES = ('인연', '썸', '친구', '형제자매', '직장_동료', '직장_동업')
+# 일간별 천을귀인 지지 (갑무경 축미 · 을기 자신 · 병정 해유 · 신 오인 · 임계 묘사)
+_GH_CHEONEUL = {0: {1, 7}, 1: {0, 8}, 2: {11, 9}, 3: {11, 9}, 4: {1, 7}, 5: {0, 8}, 6: {1, 7}, 7: {6, 2}, 8: {3, 5}, 9: {3, 5}}
 
 
 def _gh_have(pillars, oh_name, w):
@@ -12008,13 +12016,42 @@ def _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=Non
         if any(j in gm_b for j in ja):
             score -= 10; reasons.append(f'[공망 -10] {na}의 지지가 {nb}의 공망 — 인연이 공허해질 수 있음')
 
+    if rel_type in _GH_SIDE_TYPES:
+        # ── 한쪽에게만 좋거나 나쁜 것 (입장별 점수의 재료) ──
+        # ① 기신 부담: 상대 사주에 내 기신이 뚜렷하면 나에게는 부담 (가장 뚜렷한 기신 하나만)
+        _ki_a = [OHAENG_NAMES[k] for k in get_gyeokguk(pa)[2]]
+        _ki_b = [OHAENG_NAMES[k] for k in get_gyeokguk(pb)[2]]
+        for to, my_ki, holder_p, holder, owner in (('a', _ki_a, pb, nb, na), ('b', _ki_b, pa, na, nb)):
+            best = (0, '', '')
+            for k in my_ki:
+                p, how = _gh_have(holder_p, k, 8)
+                if p > best[0]:
+                    best = (p, k, how)
+            if best[0]:
+                _give(to, -best[0], f'[기신부담 -{best[0]}] {holder}{_ga(holder)} {owner}의 기신({best[1]})을 {best[2]}')
+        # ② 일간 생극: 상대 일간이 내 일간을 생해주면 +, 누르면 − (일간끼리 합이 있으면 누르는 힘이 줄어든다)
+        _oa_i, _ob_i = OHAENG_IDX[ia], OHAENG_IDX[ib]
+        _il_hap = frozenset([ia, ib]) in _CHUNGAN_HAP
+        for to, me, other, holder, owner in (('a', _oa_i, _ob_i, nb, na), ('b', _ob_i, _oa_i, na, nb)):
+            if (other + 2) % 5 == me:
+                _pt = 2 if _il_hap else 4
+                _give(to, -_pt, f'[일간극 -{_pt}] {holder}의 일간({OHAENG_NAMES[other]})이 {owner}의 일간({OHAENG_NAMES[me]})을 누름'
+                                + (' — 일간끼리 합이 있어 누르는 힘이 줄어듦' if _il_hap else ''))
+            elif (other + 1) % 5 == me:
+                _give(to, 3, f'[일간생 +3] {holder}의 일간({OHAENG_NAMES[other]})이 {owner}의 일간({OHAENG_NAMES[me]})을 생해줌')
+        # ③ 천을귀인: 상대 사주 지지에 내 천을귀인이 있으면 나에게 귀인 역할
+        for to, my_il, holder_j, holder, owner in (('a', ia, jb, nb, na), ('b', ib, ja, na, nb)):
+            _hit = sorted({JIJI[j] for j in holder_j if j in _GH_CHEONEUL[my_il]}, key=JIJI.index)
+            if _hit:
+                _give(to, 3, f'[천을귀인 +3] {holder}의 지지({",".join(_hit)})가 {owner}의 천을귀인')
+
     score = max(0, min(100, score))
     if not detail:
         return score, reasons, rel
     # 입장별 점수: 관계 점수 + (내가 받는 것 − 상대가 받는 것). 두 입장 점수의 평균이 관계 점수가 된다.
     # 상사·부하·부모·자식은 역할이 정해진 관계라 점수 자체가 이미 한쪽(na) 입장이므로 나누지 않는다.
     sides = None
-    if rel_type in ('인연', '썸', '친구', '형제자매', '직장_동료', '직장_동업'):
+    if rel_type in _GH_SIDE_TYPES:
         ra = sum(p for p, _ in _recv['a']); rb = sum(p for p, _ in _recv['b'])
         sides = {
             'a': max(0, min(100, score + ra - rb)), 'b': max(0, min(100, score + rb - ra)),
