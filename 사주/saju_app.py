@@ -4,7 +4,7 @@ import pandas as pd
 import calendar as _cal_mod
 from datetime import datetime, timedelta, timezone
 _KST = timezone(timedelta(hours=9))
-APP_VERSION = "v2026.11.30.02"
+APP_VERSION = "v2026.12.01.01"
 import sys, os, json
 from korean_lunar_calendar import KoreanLunarCalendar
 import firebase_admin
@@ -24,7 +24,7 @@ from saju import (
     JIJANGAN, JIJANGAN_IDX, JIJI_EUYANG, OHAENG_IDX, OHAENG_IDX_J,
     _SAL_DESC, _SAL_MODERN, _SEWOON_SS_DESC, _sewoon_ss,
     OHAENG_NAMES,
-    get_ilchin, get_yongki, analyze_ilchin_basic, analyze_ilchin_day, explain_yongshin, ilchin_grade, un_grade, sewoon_ss_text,
+    get_ilchin, get_yongki, analyze_ilchin_basic, analyze_ilchin_day, explain_yongshin, ilchin_grade, un_grade, sewoon_ss_text, analyze_newyear_summary,
     analyze_romantic_type, judge_strength, get_strength_detail,
     get_gyeokguk, get_yongshin, _year_pillar, get_gyeok_clarity, get_cheongan_hwa, get_sangshin, get_johu_desc, get_job_aptitude, get_jiji_hyeong,
     YUKAHP, CHUNG as JIJI_CHUNG, _CHUNGAN_HAP, SAMHAP, _BANGHAP, HYEONG_3,
@@ -1961,7 +1961,20 @@ def render_saju_card(name, pillars, corr_dt, corrections, gender, year,
 
     # ── 운세: 올해 · 월별 · 대운 · 세운 ──────────────────────────
     with t_luck:
-        f_year, f_month, f_dae, f_se = st.tabs(["올해", "월별", "대운", "세운"])
+        _now_d = datetime.now(_KST)
+        _ny = _now_d.year + 1 if _now_d.month >= 11 else _now_d.year
+        _ny_lbl = f"{_ny} 신년운세"
+        if _now_d.month >= 11:
+            f_new, f_year, f_month, f_dae, f_se = st.tabs([_ny_lbl, "올해", "월별", "대운", "세운"])
+        else:
+            f_year, f_month, f_dae, f_se, f_new = st.tabs(["올해", "월별", "대운", "세운", _ny_lbl])
+        with f_new:
+            try:
+                _narr(analyze_newyear_summary(name, pillars, year, _ny, daeun=daeun, rel_status=rel_status))
+                with st.expander("전체 풀이 보기", expanded=False):
+                    st.markdown(_md(analyze_this_year(name, pillars, year, _ny, rel_status)))
+            except Exception as _e:
+                st.warning(f"신년운세 계산 중 오류: {_e}")
         with f_year:
             _render_thisyear_section(name, pillars, year, card_id=card_id, rel_status=rel_status, daeun=daeun)
         with f_month:
@@ -3051,8 +3064,8 @@ def _render_thisyear_section(name, pillars, birth_year, card_id="main", rel_stat
     if daeun:
         _combo = _daeun_sewoon_combo(pillars, daeun, sel_year)
         if _combo:
-            st.markdown(_combo)
-    st.markdown(result_text)
+            st.markdown(_md(_combo))
+    st.markdown(_md(result_text))
 
     share_key = f"share_{safe_name}_{card_id}_{sel_year}"
     if st.button("📋 결과 텍스트 복사", key=share_key, width="content"):
@@ -4172,7 +4185,8 @@ def _submit_gunghap():
         pa, corr_a, corr_list_a = _calc_saju("ga", ya, ma, da, ha, mna, no_a, off_a)
         pb, corr_b, corr_list_b = _calc_saju("gb", yb, mb, db, hb, mnb, no_b, off_b)
         score, reasons, rel, sides = _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a, is_male_b, detail=True)
-        narr_text = _analyze_gunghap_typed(pa, pb, na, nb, score, rel, reasons, rel_type, is_male_a, is_male_b)
+        _gyear = int(st.session_state.get("g_sewoon_year", datetime.now(_KST).year))
+        narr_text = _analyze_gunghap_typed(pa, pb, na, nb, score, rel, reasons, rel_type, is_male_a, is_male_b, year=_gyear)
         _new = dict(
             na=na, nb=nb, pa=pa, pb=pb,
             corr_a=corr_a, corr_b=corr_b, corr_list_a=corr_list_a, corr_list_b=corr_list_b,
@@ -4198,6 +4212,10 @@ with tab2:
             _profile_bar("gb")
         with st.form("gunghap_form"):
             rel_label = st.selectbox("두 분의 관계", list(REL_OPTIONS.keys()), index=0, key="g_rel_label")
+            _gy_now = datetime.now(_KST)
+            st.selectbox("관계 운을 볼 해", [_gy_now.year, _gy_now.year + 1],
+                         index=1 if _gy_now.month >= 11 else 0, key="g_sewoon_year",
+                         format_func=lambda y: f"{y}년")
             c1, c2 = st.columns(2)
             with c1:
                 person_form("ga", "첫 번째 분", narrow=True)

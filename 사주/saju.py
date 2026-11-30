@@ -1,4 +1,7 @@
 # ── 사주 엔진 변경 이력 ────────────────────────────────
+# v2026.12.01.01 (2026-12-01)
+#   · 신년운세 한 화면 요약(analyze_newyear_summary). 지금 해가 아닌 해를 볼 때 '올해' → '이 해'.
+#   · 궁합 세운에 연도 지정(year) 추가.
 # v2026.11.30.02 (2026-11-30)
 #   · 궁합 입장별 점수에 나쁜 쪽도 반영: 상대 사주의 내 기신(부담), 일간 생극 방향(생 +3 / 극 −4, 일간합이면 −2), 천을귀인(+3).
 # v2026.11.30.01 (2026-11-30)
@@ -56,7 +59,7 @@
 #     (실제 KASI 절기와 초 단위 일치, 절기 경계 출생자 정확도 개선)
 #   · 해설 다듬기: 신살/표현 중복 제거, 문장 접합 버그·오타 수정,
 #     날것 한자(格局) 한글화, 성격 결핍 나열에 긍정 마무리 추가
-ENGINE_VERSION = '2026.11.30.02'
+ENGINE_VERSION = '2026.12.01.01'
 
 import sys, math
 from datetime import datetime, timedelta, timezone
@@ -4124,6 +4127,103 @@ def _sewoon_natal_points(pillars, yg, yj, ya_name, ki_names):
     return uniq
 
 
+def analyze_newyear_summary(name, pillars, birth_year, target_year, daeun=None, rel_status='솔로'):
+    """신년운세 한 화면 요약 — 한 해 판정, 대운과의 관계, 좋은 달·조심할 달, 분야별 핵심, 조심할 것.
+    판정은 un_grade(세운·월운 카드와 같은 기준), 분야별 문장은 analyze_this_year의 첫 문단을 그대로 쓴다."""
+    ilgan = pillars[2][0]
+    yg, yj = _year_pillar(target_year)
+    ss_g, ss_j = _sewoon_ss(ilgan, yg, yj)
+    g = un_grade(pillars, yg, yj)
+    ya, ki_txt = g['ya_name'], '·'.join(g['ki_in'])
+    age = target_year - birth_year      # 다른 화면(올해 운세·세운)과 같은 나이 표기
+    _HEAD = {
+        '대길': f'용신({ya}) 기운이 강하게 들어오는 해예요. 미뤄둔 일을 움직이고 크게 도전해도 좋은 해예요.',
+        '길':   f'용신({ya}) 기운이 들어오는 해예요. 흐름이 순조로운 편이라 계획한 일을 밀고 가기 좋아요.',
+        '주의': f'기신({ki_txt}) 기운이 들어오는 해예요. 무리하게 넓히기보다 지금 있는 것을 다지는 쪽이 맞아요.',
+        '흉':   f'기신({ki_txt}) 기운이 강하게 들어오는 해예요. 큰 결정·투자·이동은 신중하게, 지키는 쪽에 무게를 두세요.',
+    }
+    if g['grade'] in _HEAD:
+        head = _HEAD[g['grade']]
+    elif g['yong_in'] and g['ki_in']:
+        head = (f'용신({ya})과 기신({ki_txt})이 함께 들어오는 해예요. 상반기는 {CHEONGAN[yg]}({g["ohs"][0]}), '
+                f'하반기는 {JIJI[yj]}({g["ohs"][1]}) 기운이 더 강하다고 보는 견해가 많아 시기별로 흐름이 달라져요.')
+    else:
+        head = '용신도 기신도 강하지 않은 무난한 해예요. 큰 기복 없이 꾸준히 쌓아가기 좋아요.'
+
+    out = [f'## {target_year}년 {CHEONGAN[yg]}{JIJI[yj]}년 신년운세', '',
+           f'**{name}님 · {age}세** · 천간 {ss_g} · 지지 {ss_j}', '',
+           f'### 한 해 판정 — {g["grade"]}', head, '']
+
+    # 대운과의 관계
+    if daeun:
+        cur = next(((a, y0, dg, dj) for a, y0, dg, dj in daeun if y0 <= target_year < y0 + 10), None)
+        if cur:
+            a0, y0, dg, dj = cur
+            dgr = un_grade(pillars, dg, dj)['grade']
+            good = lambda x: x in ('대길', '길')
+            bad = lambda x: x in ('주의', '흉')
+            if good(dgr) and good(g['grade']):
+                msg = '대운과 그해 운이 모두 좋아 손꼽히는 해예요. 기회가 오면 잡으세요.'
+            elif good(dgr) and bad(g['grade']):
+                msg = '그해 운은 부담이지만 대운이 받쳐줘서 피해를 꽤 줄일 수 있어요.'
+            elif bad(dgr) and good(g['grade']):
+                msg = '큰 흐름(대운)은 무겁지만 이 해만큼은 숨통이 트여요. 미뤄둔 일을 이때 움직이세요.'
+            elif bad(dgr) and bad(g['grade']):
+                msg = '대운과 그해 운이 모두 부담이에요. 안정 유지와 수비가 최선이고, 큰 도전은 다음으로 미루세요.'
+            else:
+                msg = '대운과 그해 운이 크게 엇갈리지 않아 무난하게 흘러가요.'
+            out += [f'### 대운과의 관계', f'{CHEONGAN[dg]}{JIJI[dj]} 대운({a0}세~, {dgr}) 안의 한 해예요. {msg}', '']
+
+    # 좋은 달 · 조심할 달 (절기 기준, 양력 기간 표시)
+    wl = get_wolun(target_year)
+    starts = [w[1] for w in wl] + [solar_term(target_year + 1, 315)]
+    months = []
+    for i, (lbl, st_dt, mg, mj) in enumerate(wl):
+        mg_r = un_grade(pillars, mg, mj)
+        end = starts[i + 1] - timedelta(days=1)
+        months.append((mg_r['score'], f'{st_dt.month}/{st_dt.day}~{end.month}/{end.day}', mg_r))
+    good_m = [m for m in sorted(months, key=lambda x: -x[0]) if m[2]['grade'] in ('대길', '길')][:3]
+    bad_m = [m for m in sorted(months, key=lambda x: x[0]) if m[2]['grade'] in ('주의', '흉')][:3]
+    out += ['### 좋은 달 · 조심할 달', '_사주의 달은 절기로 바뀌어서 양력 기간으로 적었어요._', '']
+    out.append('**좋은 달** — ' + (' · '.join(f'{p}({m["grade"]})' for _, p, m in sorted(good_m, key=lambda x: x[1])) if good_m
+                                  else '용신 기운이 뚜렷한 달이 없어요. 평이한 달에 계획을 나눠 진행하세요.'))
+    out.append('')
+    out.append('**조심할 달** — ' + (' · '.join(f'{p}({m["grade"]})' for _, p, m in sorted(bad_m, key=lambda x: x[1])) if bad_m
+                                    else '기신이 강하게 겹치는 달이 없어요.'))
+    out.append('')
+
+    # 분야별 핵심 (analyze_this_year 첫 문단)
+    full = analyze_this_year(name, pillars, birth_year, target_year, rel_status)
+    out += ['### 분야별 핵심', '']
+    for head_md, label in (('**💰 재물**', '재물'), ('**💼 직업**', '직업'), ('**❤️ 연애**', '연애'), ('**🌿 건강**', '건강')):
+        i = full.find(head_md)
+        if i < 0:
+            continue
+        para = full[i + len(head_md):].lstrip('\n').split('\n')[0].strip()
+        if para.startswith(f'{name}님은 '):
+            para = para[len(name) + 3:]
+        out += [f'**{label}** — {para}', '']
+
+    # 조심할 것: 일지 충, 일간 충
+    warn = []
+    if frozenset([yj, pillars[2][1]]) in CHUNG:
+        warn.append(f'그해 지지({JIJI[yj]})가 내 일지({JIJI[pillars[2][1]]})와 충(冲)이에요. 주거·관계·건강에 변화가 생기기 쉬워요.')
+    _cc = _CHUNGAN_CHUNG.get(frozenset([yg, ilgan]))
+    if _cc:
+        warn.append(f'그해 천간이 내 일간과 충({_cc})이에요. 스트레스가 커지고 예민해지기 쉬워요.')
+    if warn:
+        out += ['### 특히 조심할 것'] + [f'- {w}' for w in warn] + ['']
+    out.append('_자세한 풀이는 아래 "전체 풀이 보기"에서 볼 수 있어요._')
+    return _year_word('\n'.join(out), target_year)
+
+
+def _year_word(text, target_year):
+    """지금 해가 아닌 해(예: 12월에 내년)를 볼 때 해설의 '올해'를 '이 해'로 바꾼다."""
+    if target_year == _now_kst().year:
+        return text
+    return text.replace('올해', '이 해')
+
+
 def analyze_this_year(name, pillars, birth_year, target_year, rel_status='솔로'):
     """target_year 에 해당하는 연운 개인화 상세 해설 반환
     rel_status: '솔로' | '연애중' | '기혼'
@@ -4811,7 +4911,7 @@ def analyze_this_year(name, pillars, birth_year, target_year, rel_status='솔로
             _parts = '  \n  '.join(f'{ic} **{ttl}** — {tip}' for ic, ttl, tip in _reasons)
             lines.append(f'  **{_KOR_MON[_mon-1]}**  \n  {_parts}')
             lines.append('')
-    return '\n'.join(lines)
+    return _year_word('\n'.join(lines), target_year)
 
 
 # ── 월운 연애 상태별 맞춤 코멘트 ────────────────────────────────
@@ -12061,7 +12161,7 @@ def _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=Non
 
 
 def _analyze_gunghap_typed(pa, pb, na, nb, score, rel, reasons, rel_type,
-                            is_male_a=None, is_male_b=None):
+                            is_male_a=None, is_male_b=None, year=None):
     ia, ib = pa[2][0], pb[2][0]
     ja = [p[1] for p in pa]; jb = [p[1] for p in pb]
     da, db = ja[2], jb[2]
@@ -12912,11 +13012,11 @@ def _analyze_gunghap_typed(pa, pb, na, nb, score, rel, reasons, rel_type,
         )
 
     # ── 공통: 천을귀인 교차 + 세운 영향 ──────────────────────
-    cur_year = _now_kst().year
+    cur_year = year or _now_kst().year
     out.append(f'\n### 천을귀인  |  서로가 서로의 귀인인가요')
     out.append(_gwiin_cross(pa, pb, na, nb))
-    out.append(f'\n### {cur_year}년 세운  |  올해 이 관계에 작용하는 에너지')
-    out.append(_sewoon_rel(pa, pb, na, nb, rel_type, is_male_a, is_male_b))
+    out.append(f'\n### {cur_year}년 세운  |  ' + ('올해 이 관계에 작용하는 에너지' if cur_year == _now_kst().year else '그해 이 관계에 작용하는 에너지'))
+    out.append(_sewoon_rel(pa, pb, na, nb, rel_type, is_male_a, is_male_b, year=cur_year))
 
     # 신살 추가 의견 (연인/전연인 관계에서만)
     if rel_type in ('인연', '썸', '전연인'):
@@ -12967,9 +13067,9 @@ def _gwiin_cross(pa, pb, na, nb):
     return '\n'.join(lines)
 
 
-def _sewoon_rel(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=None):
-    """올해 세운이 두 사람 관계에 미치는 영향."""
-    cur_year = _now_kst().year
+def _sewoon_rel(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=None, year=None):
+    """그해(기본: 올해) 세운이 두 사람 관계에 미치는 영향."""
+    cur_year = year or _now_kst().year
     yg_cur, yj_cur = _year_pillar(cur_year)
     ia, ib = pa[2][0], pb[2][0]
     da = pa[2][1]; db = pb[2][1]
@@ -13073,7 +13173,7 @@ def _sewoon_rel(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=None):
             f'  ({na}님: {ss_a} 운, {nb}님: {ss_b} 운)\n'
             f'  관계에 무리한 변화를 시도하기보다는 각자의 성장에 집중하며 자연스럽게 유지하는 것이 좋아요.'
         )
-    return '\n'.join(lines)
+    return _year_word('\n'.join(lines), cur_year)
 
 
 def print_gunghap_typed(pa, pb, na, nb, rel_type,
