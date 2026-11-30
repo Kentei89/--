@@ -1,4 +1,7 @@
 # ── 사주 엔진 변경 이력 ────────────────────────────────
+# v2026.11.30.01 (2026-11-30)
+#   · 궁합 입장별 점수: 관계 점수(누가 물어도 같음)와 별도로, 각자가 상대에게서 받는 것(용신·배우자성·오행 보완 등)에 따라
+#     입장 점수를 따로 계산. 오행 보완을 양방향으로 세서 묻는 사람에 따라 관계 점수가 달라지던 것도 수정.
 # v2026.11.13.02 (2026-11-13)
 #   · 궁합 '전연인' 점수를 재회 탭과 같은 계산(재회운_분석)으로 통일.
 # v2026.11.13.01 (2026-11-13)
@@ -51,7 +54,7 @@
 #     (실제 KASI 절기와 초 단위 일치, 절기 경계 출생자 정확도 개선)
 #   · 해설 다듬기: 신살/표현 중복 제거, 문장 접합 버그·오타 수정,
 #     날것 한자(格局) 한글화, 성격 결핍 나열에 긍정 마무리 추가
-ENGINE_VERSION = '2026.11.13.02'
+ENGINE_VERSION = '2026.11.30.01'
 
 import sys, math
 from datetime import datetime, timedelta, timezone
@@ -11815,8 +11818,8 @@ _JW_BASE = lambda rt: rt if rt in _GH_WEIGHTS else '직장_동료'
 
 # 유형별 시작 점수 — 무작위 남녀 1,200쌍의 중앙값이 60점 안팎(전연인은 55점)이 되도록 맞춘 값
 _GH_BASE = {
-    '인연': 52, '썸': 37, '직장_상사': 73, '직장_부하': 63, '직장_동료': 50, '직장_동업': 74,
-    '친구': 59, '형제자매': 64, '부모': 61, '자식': 59, '전연인': 71,
+    '인연': 50, '썸': 35, '직장_상사': 73, '직장_부하': 63, '직장_동료': 49, '직장_동업': 72,
+    '친구': 57, '형제자매': 62, '부모': 61, '자식': 59, '전연인': 71,
 }
 
 
@@ -11833,10 +11836,12 @@ def _gh_have(pillars, oh_name, w):
     return 0, ''
 
 
-def _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=None):
+def _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=None, detail=False):
+    """궁합 점수. detail=True면 (점수, 근거, 관계, 입장별) — 입장별은 각자가 상대에게서 '받는 것'을 따로 모은 것."""
     if rel_type == '전연인':
         # 같은 두 사람이 궁합 탭(전연인)과 재회 탭에서 다른 점수로 나오던 것 — 재회 탭과 같은 계산을 쓴다
-        return 재회운_분석(pa, pb, na, nb, is_male_a, is_male_b)
+        _r = 재회운_분석(pa, pb, na, nb, is_male_a, is_male_b)
+        return (*_r, None) if detail else _r
     ja = [p[1] for p in pa]; jb = [p[1] for p in pb]
     ia, ib = pa[2][0], pb[2][0]
     wkey = rel_type if rel_type in _GH_WEIGHTS else '직장_동료'
@@ -11869,14 +11874,20 @@ def _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=Non
     ss_nb_to_na = get_sipseong(ia, OHAENG_IDX[ib], ib % 2)  # nb가 na에게
     ss_na_to_nb = get_sipseong(ib, OHAENG_IDX[ia], ia % 2)  # na가 nb에게
     _ga = lambda n: _jp(n, '이', '가')
+    # 입장별 점수용: 각자가 상대에게서 '받는 것'(용신·배우자성·오행 보완 등). 'a' = na, 'b' = nb
+    _recv = {'a': [], 'b': []}
+
+    def _give(to, pts, text):
+        nonlocal score
+        score += pts
+        reasons.append(text)
+        _recv[to].append((pts, text))
 
     def _have(label, w, holder_p, holder, owner, oh, what, tail=''):
         """holder 사주가 owner에게 필요한 오행(oh)을 얼마나 뚜렷하게 갖고 있는지에 따라 가점"""
-        nonlocal score
         p, how = _gh_have(holder_p, oh, w)
         if p:
-            score += p
-            reasons.append(f'[{label} +{p}] {holder}{_ga(holder)} {owner}의 {what}({oh})을 {how}{tail}')
+            _give('a' if holder_p is pb else 'b', p, f'[{label} +{p}] {holder}{_ga(holder)} {owner}의 {what}({oh})을 {how}{tail}')
 
     def _yong(w, both=True, tail=''):
         _have('용신보완', w, pb, nb, na, ya_name, '용신', tail)
@@ -11884,11 +11895,12 @@ def _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=Non
             _have('용신보완', w, pa, na, nb, yb_name, '용신', tail)
 
     def _comp(per, label, tail):
-        nonlocal score
-        comp = [k for k in oa if oa[k] == 0 and ob[k] > 0]
-        if comp:
-            score += len(comp) * per
-            reasons.append(f'[{label} +{len(comp) * per}] {",".join(comp)} {tail}')
+        # 내게 없는 오행을 상대가 가진 것 — 양쪽 방향 모두 센다 (예전엔 na 쪽만 세서 묻는 사람에 따라 점수가 달랐다)
+        for to, mine, theirs, giver, taker in (('a', oa, ob, nb, na), ('b', ob, oa, na, nb)):
+            comp = [k for k in mine if mine[k] == 0 and theirs[k] > 0]
+            if comp:
+                _give(to, len(comp) * per,
+                      f'[{label} +{len(comp) * per}] {giver}{_ga(giver)} {taker}에게 없는 {",".join(comp)} 기운을 채워줌 — {tail}')
 
     if rel_type in ('인연', '썸'):
         if is_male_a is not None and is_male_b is not None:
@@ -11932,15 +11944,15 @@ def _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=Non
         if rel_type == '직장_동업':
             # 동업은 재성 교차가 핵심
             if ss_nb_to_na in ('정재', '편재'):
-                score += 10; reasons.append(f'[재성관계 +10] {nb}{_ga(nb)} {na}에게 {ss_nb_to_na} — 돈 벌어주는 파트너')
+                _give('a', 10, f'[재성관계 +10] {nb}{_ga(nb)} {na}에게 {ss_nb_to_na} — 돈 벌어주는 파트너')
             if ss_na_to_nb in ('정재', '편재'):
-                score += 10; reasons.append(f'[재성관계 +10] {na}{_ga(na)} {nb}에게 {ss_na_to_nb} — 돈 벌어주는 파트너')
+                _give('b', 10, f'[재성관계 +10] {na}{_ga(na)} {nb}에게 {ss_na_to_nb} — 돈 벌어주는 파트너')
             gm_a = get_gongmang(pa[2][0], pa[2][1])
             gm_b = get_gongmang(pb[2][0], pb[2][1])
             if any(j in gm_a for j in jb):
-                score -= 12; reasons.append(f'[공망 -12] {nb}의 지지가 {na}의 공망 — 동업 결실이 공허해질 위험')
+                _give('a', -12, f'[공망 -12] {nb}의 지지가 {na}의 공망 — 동업 결실이 공허해질 위험')
             if any(j in gm_b for j in ja):
-                score -= 12; reasons.append(f'[공망 -12] {na}의 지지가 {nb}의 공망 — 동업 결실이 공허해질 위험')
+                _give('b', -12, f'[공망 -12] {na}의 지지가 {nb}의 공망 — 동업 결실이 공허해질 위험')
         _yong(7)
         _comp(2, '능력보완', '능력 보완')
 
@@ -11996,7 +12008,19 @@ def _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a=None, is_male_b=Non
         if any(j in gm_b for j in ja):
             score -= 10; reasons.append(f'[공망 -10] {na}의 지지가 {nb}의 공망 — 인연이 공허해질 수 있음')
 
-    return max(0, min(100, score)), reasons, rel
+    score = max(0, min(100, score))
+    if not detail:
+        return score, reasons, rel
+    # 입장별 점수: 관계 점수 + (내가 받는 것 − 상대가 받는 것). 두 입장 점수의 평균이 관계 점수가 된다.
+    # 상사·부하·부모·자식은 역할이 정해진 관계라 점수 자체가 이미 한쪽(na) 입장이므로 나누지 않는다.
+    sides = None
+    if rel_type in ('인연', '썸', '친구', '형제자매', '직장_동료', '직장_동업'):
+        ra = sum(p for p, _ in _recv['a']); rb = sum(p for p, _ in _recv['b'])
+        sides = {
+            'a': max(0, min(100, score + ra - rb)), 'b': max(0, min(100, score + rb - ra)),
+            'recv_a': [t for _, t in _recv['a']], 'recv_b': [t for _, t in _recv['b']],
+        }
+    return score, reasons, rel, sides
 
 
 def _analyze_gunghap_typed(pa, pb, na, nb, score, rel, reasons, rel_type,

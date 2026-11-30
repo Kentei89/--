@@ -4,7 +4,7 @@ import pandas as pd
 import calendar as _cal_mod
 from datetime import datetime, timedelta, timezone
 _KST = timezone(timedelta(hours=9))
-APP_VERSION = "v2026.11.13.02"
+APP_VERSION = "v2026.11.30.01"
 import sys, os, json
 from korean_lunar_calendar import KoreanLunarCalendar
 import firebase_admin
@@ -4106,6 +4106,51 @@ def _carry_person(src: str, dst: str):
             st.session_state[f"{dst}_{f}"] = st.session_state[f"{src}_{f}"]
     st.session_state[flag] = True
 
+def _render_gunghap_sides(r):
+    """관계 점수 아래에 각자 입장 점수 두 칸. 같은 두 사람이라도 누구에게는 필요한 사주, 누구에게는 덜 맞는 사주일 수 있다."""
+    sd = r.get('sides')
+    if not sd:
+        return
+    import re as _re2
+    na, nb = r['na'], r['nb']
+
+    def _items(lst):
+        if not lst:
+            return '<div style="font-size:0.78rem;color:#8b77b8;">상대에게서 특별히 받는 기운이 없어요.</div>'
+        out = []
+        for t in lst:
+            m = _re2.match(r'\[(.+?) ([+-]\d+)\] (.*)', t)
+            lbl, pts, body = (m.group(1), m.group(2), m.group(3)) if m else ('', '', t)
+            body = body.split(' — ')[0]
+            col = '#166534' if pts.startswith('+') else '#b91c1c'
+            out.append(f'<div style="font-size:0.78rem;color:#374151;margin:3px 0;line-height:1.45;">'
+                       f'<b style="color:{col};">{_html.escape(lbl)} {pts}</b> {_html.escape(body)}</div>')
+        return ''.join(out)
+
+    def _card(who, other, sc, lst):
+        col = "#15803d" if sc >= 70 else ("#6d28d9" if sc >= 50 else "#b91c1c")
+        return (f'<div style="background:#fff;border:1px solid #e3dcf5;border-radius:12px;padding:12px 14px;">'
+                f'<div style="font-size:0.8rem;color:#8b77b8;font-weight:700;">{_html.escape(who)}님 입장</div>'
+                f'<div style="font-size:1.6rem;font-weight:800;color:{col};margin:2px 0 6px;">{sc}점</div>'
+                f'<div style="font-size:0.74rem;color:#8b77b8;margin-bottom:2px;">{_html.escape(other)}님에게서 받는 것</div>'
+                f'{_items(lst)}</div>')
+
+    diff = sd['a'] - sd['b']
+    if abs(diff) >= 6:
+        more, less = (na, nb) if diff > 0 else (nb, na)
+        note = (f'{more}님 쪽이 이 관계에서 더 많이 받는 구조예요. {more}님에게 {less}님은 필요한 기운을 가진 상대이고, '
+                f'{less}님에게는 그만큼은 아니에요.')
+    else:
+        note = '서로 주고받는 기운이 비슷한 관계예요.'
+    st.markdown(
+        '<div style="font-size:0.85rem;font-weight:700;color:#4c1d95;margin:14px 0 6px;">입장별 점수</div>'
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;">'
+        + _card(na, nb, sd['a'], sd['recv_a']) + _card(nb, na, sd['b'], sd['recv_b']) + '</div>'
+        f'<div style="font-size:0.8rem;color:#6b5b95;margin:8px 0 4px;">{_html.escape(note)} '
+        '위 점수(관계 점수)는 두 사람 사이의 합·충 등을 본 것이라 누가 물어도 같고, 입장별 점수는 각자가 상대에게서 받는 것을 더 반영한 점수예요.</div>',
+        unsafe_allow_html=True)
+
+
 def _submit_gunghap():
     """'궁합 분석하기' 버튼의 on_click."""
     na = st.session_state.get("ga_name", "").strip()
@@ -4125,13 +4170,13 @@ def _submit_gunghap():
 
         pa, corr_a, corr_list_a = _calc_saju("ga", ya, ma, da, ha, mna, no_a, off_a)
         pb, corr_b, corr_list_b = _calc_saju("gb", yb, mb, db, hb, mnb, no_b, off_b)
-        score, reasons, rel = _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a, is_male_b)
+        score, reasons, rel, sides = _score_gunghap_typed(pa, pb, na, nb, rel_type, is_male_a, is_male_b, detail=True)
         narr_text = _analyze_gunghap_typed(pa, pb, na, nb, score, rel, reasons, rel_type, is_male_a, is_male_b)
         _new = dict(
             na=na, nb=nb, pa=pa, pb=pb,
             corr_a=corr_a, corr_b=corr_b, corr_list_a=corr_list_a, corr_list_b=corr_list_b,
             ga=ga, gb=gb, ya=ya, yb=yb,
-            score=score, reasons=reasons, rel=rel, rel_type=rel_type,
+            score=score, reasons=reasons, rel=rel, rel_type=rel_type, sides=sides,
             chosen_label=chosen_label, narr_text=narr_text,
             no_a=no_a, no_b=no_b, cal_a=cal_a, cal_b=cal_b,
             rel_a=_rel_status_of("ga"), rel_b=_rel_status_of("gb"),
@@ -4173,12 +4218,15 @@ with tab2:
         )
         if r['rel_type'] == '전연인':
             st.caption("재회 탭과 같은 기준의 점수예요. 차단 여부를 반영한 점수와 재회 시기는 재회 탭에서 볼 수 있어요.")
+        _render_gunghap_sides(r)
         _render_key_points(r['reasons'])
         _render_gunghap_visual(r)
         _narr(r['narr_text'])
         _render_reason_groups(r['reasons'])
         with st.expander("해설 텍스트 복사", expanded=False):
-            st.code(f"{r['na']} × {r['nb']}  {r['chosen_label']}  {r['score']}점\n\n{r['narr_text']}",
+            _sd = r.get('sides')
+            _sd_line = (f"  ({r['na']} 입장 {_sd['a']}점 · {r['nb']} 입장 {_sd['b']}점)" if _sd else '')
+            st.code(f"{r['na']} × {r['nb']}  {r['chosen_label']}  관계 {r['score']}점{_sd_line}\n\n{r['narr_text']}",
                     language=None, wrap_lines=True)
         _render_pair_saju([
             dict(name=r['na'], pillars=r['pa'], corr_dt=r['corr_a'], corrections=r['corr_list_a'], gender=r['ga'],
